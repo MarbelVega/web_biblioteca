@@ -1,7 +1,5 @@
 name: CI
-
 on: [push, pull_request]
-
 jobs:
   test:
     runs-on: ubuntu-latest
@@ -10,10 +8,14 @@ jobs:
       - uses: actions/setup-node@v4
         with: { node-version: 20 }
       - name: Sintaxis JS
-        run: for f in js/*.js mock/*.js; do node --check "$f"; done
-      - name: Levantar mock
-        run: node mock/server.js & sleep 2
-      - name: Smoke test contra mock (incluye CRUD)
-        run: CRUD=1 PAYLOAD='{"titulo":"CI"}' bash scripts/smoke-test.sh http://localhost:3000
-      - name: Build imagen frontend
-        run: docker build -t biblioteca-web:ci .
+        run: for f in js/*.js mock/*.js dev/*.js; do node --check "$f"; done
+      - name: Smoke test con dev-server + mock
+        run: |
+          node mock/server.js & API_UPSTREAM=http://localhost:3000 node dev/dev-server.js & sleep 2
+          MOCK_LOGIN=1 bash scripts/smoke-test.sh http://localhost:8080
+      - name: Smoke test con la imagen Nginx real + mock
+        run: |
+          docker build -t biblioteca-web:ci .
+          docker run -d --name web --network host -e API_UPSTREAM=http://127.0.0.1:3000 -e COOKIE_FLAGS="httponly samesite=lax" biblioteca-web:ci
+          sleep 3; docker logs web
+          MOCK_LOGIN=1 bash scripts/smoke-test.sh http://localhost:80

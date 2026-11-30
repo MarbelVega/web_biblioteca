@@ -3,39 +3,46 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <!-- Solo mismo origen: toda llamada pasa por el proxy /api -->
   <meta http-equiv="Content-Security-Policy"
-        content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src *; object-src 'none'; base-uri 'self'; form-action 'self'" />
-  <title>Biblioteca Web · Cliente de api_biblioteca</title>
+        content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'" />
+  <title>Biblioteca Web</title>
   <link rel="stylesheet" href="css/styles.css" />
 </head>
 <body>
   <header class="topbar">
     <div class="brand">📚 <span>Biblioteca Web</span></div>
-    <div class="status" id="apiStatus" title="Estado del backend">
-      <span class="dot" id="statusDot"></span><span id="statusText">Sin verificar</span>
+    <div class="userbox">
+      <span class="status"><span class="dot" id="statusDot"></span><span id="statusText">Verificando sesión…</span></span>
+      <button type="button" id="logoutBtn" class="btn sm secondary hidden">Cerrar sesión</button>
     </div>
   </header>
 
-  <div class="layout">
-    <nav class="sidebar" id="sidebar" aria-label="Navegación principal">
+  <!-- Pantalla de login (visible solo sin sesión) -->
+  <section id="loginScreen" class="login hidden" aria-labelledby="loginTitle">
+    <div class="login-card">
+      <h1 id="loginTitle">📚 Biblioteca Web</h1>
+      <p>Inicia sesión con tu cuenta corporativa. La autenticación la gestiona la API mediante SSO.</p>
+      <button type="button" id="loginBtn" class="btn">🔐 Iniciar sesión con SSO</button>
+      <p class="error" id="loginError" role="alert"></p>
+    </div>
+  </section>
+
+  <div class="layout hidden" id="appShell">
+    <nav class="sidebar" aria-label="Navegación principal">
       <a href="#/dashboard" data-route="dashboard">🏠 Dashboard</a>
       <div id="resourceLinks"></div>
       <hr />
       <a href="#/settings" data-route="settings">⚙️ Configuración</a>
       <a href="#/logs" data-route="logs">🧾 Bitácora HTTP</a>
-      <a href="#/help" data-route="help">❓ Ayuda</a>
     </nav>
-
     <main id="view" class="content" tabindex="-1" aria-live="polite"></main>
   </div>
 
-  <!-- Modal para crear / editar -->
   <dialog id="formDialog">
     <form id="recordForm" method="dialog">
       <h2 id="formTitle">Registro</h2>
-      <div class="form-mode">
-        <label><input type="checkbox" id="jsonMode" /> Editar como JSON</label>
-      </div>
+      <div class="form-mode"><label><input type="checkbox" id="jsonMode" /> Editar como JSON</label></div>
       <div id="formFields"></div>
       <textarea id="jsonEditor" class="hidden" rows="14" spellcheck="false"></textarea>
       <p class="error" id="formError" role="alert"></p>
@@ -48,10 +55,10 @@
 
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
 
-  <!-- Orden importa: env.js (opcional, generado en Docker) -> config.js -> api.js -> app.js -->
   <script src="js/env.js"></script>
   <script src="js/config.js"></script>
   <script src="js/api.js"></script>
+  <script src="js/auth.js"></script>
   <script src="js/app.js"></script>
 </body>
 </html>

@@ -4,93 +4,87 @@
 
 ```mermaid
 flowchart LR
-  U[👤 Usuario<br/>Navegador] -->|HTTP| W[Biblioteca Web<br/>SPA estática]
-  W -->|fetch JSON<br/>GET/POST/PATCH/DELETE| P{¿Proxy /api?}
-  P -->|Docker/Nginx<br/>mismo origen| B[api_biblioteca<br/>NestJS]
-  P -->|Local/Pages<br/>CORS| B
-  B -->|ORM / driver| D[(MySQL<br/>biblioteca_db)]
+  U[👤 Navegador] -->|HTTPS mismo origen| N[Biblioteca Web<br/>Nginx: estáticos + proxy /api]
+  N -->|"Authorization: Bearer (desde cookie)"| A[api_biblioteca<br/>SSO · JWT · BD]
+  A <-->|OIDC / SAML| I[IdP corporativo]
+  A --> D[(Base de datos)]
+  style N fill:#2453c7,color:#fff
 ```
 
-Tres capas desacopladas:
-
-| Capa | Tecnología | Responsabilidad |
+| Capa | Responsabilidad | Qué NO hace |
 |---|---|---|
-| Presentación | HTML/CSS/JS puro (este repo) | UI, validación básica, configuración, bitácora |
-| Servicios | `api_biblioteca` (NestJS, supuesto) | Reglas de negocio, validación (DTO), persistencia |
-| Datos | MySQL (supuesto, script `.sql`) | Tablas libros, autores, categorías, usuarios, préstamos |
+| Navegador (SPA) | UI, CRUD, redirigir a login/logout, reaccionar a 401 | No ve, guarda ni envía tokens |
+| Proxy (Nginx de este repo) | Servir la web, reenviar `/api/*`, convertir la cookie a Bearer, endurecer cookies, anti-CSRF | No valida JWT ni habla con el IdP |
+| API (existente) | SSO con el IdP, emisión/validación de JWT, reglas de negocio, BD | — |
 
-## 2. Componentes del frontend
+## 2. Inicio de sesión SSO
 
 ```mermaid
-flowchart TB
-  subgraph Navegador
-    IDX[index.html] --> ENV[js/env.js]
-    ENV --> CFG[js/config.js<br/>DEFAULT_CONFIG]
-    CFG --> API[js/api.js<br/>window.Api]
-    API --> APP[js/app.js]
-    APP --> R{Router hash}
-    R --> V1[Dashboard]
-    R --> V2[CRUD genérico por recurso]
-    R --> V3[Configuración]
-    R --> V4[Bitácora HTTP]
-    APP <--> LS[(localStorage<br/>config del usuario)]
-  end
-  API -->|fetch| BE[(Backend)]
+sequenceDiagram
+  actor U as Usuario
+  participant B as Navegador (SPA)
+  participant P as Proxy /api
+  participant A as API
+  participant I as IdP
+  B->>P: GET /api/auth/me
+  P->>A: GET /auth/me (sin Authorization)
+  A-->>B: 401
+  B->>B: Pantalla "Iniciar sesión con SSO"
+  U->>B: Clic
+  B->>P: GET /api/auth/login?returnTo=/#/r/libros (navegación)
+  P->>A: GET /auth/login
+  A-->>B: 302 → IdP (redirect_uri = https://web/api/auth/callback)
+  B->>I: Autenticación corporativa (MFA, etc.)
+  I-->>B: 302 / form_post → /api/auth/callback
+  B->>P: /api/auth/callback
+  P->>A: /auth/callback
+  A-->>P: 302 returnTo + Set-Cookie access_token (HttpOnly)
+  P-->>B: Cookie reescrita (Path=/api, HttpOnly, Secure, SameSite=Lax)
+  B->>P: GET /api/libros + cookie
+  P->>A: GET /libros + Authorization: Bearer <jwt>
+  A-->>B: 200 [...]
 ```
 
-| Archivo | Responsabilidad | Puntos clave |
-|---|---|---|
-| `env.js` | Variables inyectadas en runtime | Lo reescribe `docker/40-env.sh` o el workflow de Pages |
-| `config.js` | Valores por defecto versionados | Recursos, `idField`, `updateMethod`, timeout |
-| `api.js` | Cliente HTTP | `AbortController` (timeout), normaliza listas, interpreta errores NestJS `{statusCode,message,error}`, registra bitácora |
-| `app.js` | Lógica de UI | Router `#/…`, inferencia de campos, formularios, ordenamiento/filtro en cliente, render seguro con `textContent` |
-
-## 3. Modelo de configuración
+## 3. Sesión vencida y refresh
 
 ```mermaid
-flowchart LR
-  A[config.js<br/>por defecto] --> M((merge))
-  B[env.js<br/>API_BASE_URL] --> A
-  C[localStorage<br/>pantalla ⚙️] --> M
-  M --> CFG[Configuración efectiva]
-```
-
-## 4. Inferencia de campos
-
-Si un recurso tiene `fields: []`, al recibir la lista se toma el primer registro y se deduce el tipo de cada propiedad:
-
-| Valor recibido | Tipo inferido | Control en el formulario |
-|---|---|---|
-| `12`, `3.5` | number | `<input type="number">` |
-| `true` / `false` | boolean | checkbox |
-| `"2026-11-24"` / ISO | date | `<input type="date">` |
-| `"a@b.com"` | email | `<input type="email">` |
-| objeto / array (relaciones) | json | textarea JSON |
-| otro texto | text | `<input type="text">` |
-
-Limitación: con la tabla vacía no hay qué inferir → se usa el **modo JSON** o se declaran `fields` explícitos.
-
-## 5. Topologías de despliegue
-
-```mermaid
-flowchart TB
-  subgraph A[Desarrollo local]
-    a1[http.server :8080] -. CORS .-> a2[NestJS :3000] --> a3[(MySQL)]
-  end
-  subgraph B[Docker Compose]
-    b1[Nginx :8080<br/>/ y /api] --> b2[backend :3000] --> b3[(db :3306)]
-  end
-  subgraph C[GitHub Pages]
-    c1[Pages HTTPS] -. CORS + HTTPS .-> c2[Backend publicado<br/>Render/Railway/VM] --> c3[(BD gestionada)]
+sequenceDiagram
+  participant B as SPA (api.js)
+  participant P as Proxy
+  participant A as API
+  B->>P: GET /api/libros
+  P->>A: Bearer (vencido)
+  A-->>B: 401
+  B->>P: POST /api/auth/refresh (cookie refresh_token)
+  alt refresh OK
+    A-->>B: 200 + Set-Cookie access_token nuevo
+    B->>P: Reintento GET /api/libros
+    A-->>B: 200
+  else refresh falla o no existe
+    B->>B: evento auth:expired → pantalla de login
   end
 ```
 
-## 6. Decisiones de diseño
+Si hay varias peticiones que fallan con 401 a la vez, se hace **un solo** refresh y todas lo esperan.
 
-| Decisión | Motivo |
+## 4. Componentes del repositorio
+
+| Archivo | Rol |
 |---|---|
-| Sin framework ni build | Despliegue directo en Pages/Nginx, cero dependencias que parchear, fácil de auditar |
-| CRUD genérico dirigido por configuración | El esquema real del backend no estaba disponible; se adapta sin reescribir código |
-| Proxy `/api` en Nginx | Elimina CORS y oculta el puerto del backend |
-| `textContent` en todo render | Datos de BD pueden contener HTML/JS: previene XSS almacenado |
-| Bitácora en memoria | Diagnóstico sin persistir datos ni tokens |
+| `js/config.js` | Rutas de auth y recursos (leídas de `window.ENV`) |
+| `js/api.js` | `fetch` con `credentials: same-origin`, `X-Requested-With`, timeout, refresh en 401, bitácora |
+| `js/auth.js` | `me()`, `login()` (redirección con `returnTo` validado), `logout()` (incluye single logout) |
+| `js/app.js` | Router, pantalla de login, dashboard, CRUD genérico, configuración, bitácora |
+| `docker/nginx.conf.template` | Proxy, cookie→Bearer, reescritura de cookies/Location, anti-CSRF, cabeceras |
+| `docker/40-env.sh` | Genera `js/env.js` (solo rutas, nunca secretos) |
+| `dev/dev-server.js` | Equivalente en Node del Nginx para desarrollo local |
+| `mock/server.js` | API de prueba con SSO, JWT, refresh y logout simulados |
+
+## 5. Por qué un proxy en el mismo origen
+
+- Con la cookie `HttpOnly`, un XSS no puede robar el token.
+- No se necesita CORS ni cookies de terceros, que los navegadores bloquean cada vez más.
+- La API puede quedar en red interna, sin exposición pública.
+- La API sigue recibiendo Bearer, así que su guard JWT no cambia.
+
+> Por la misma razón, **GitHub Pages ya no sirve** como hosting: no permite un proxy en el mismo origen.

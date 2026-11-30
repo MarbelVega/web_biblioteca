@@ -2,26 +2,22 @@
 
 | Síntoma | Causa probable | Solución |
 |---|---|---|
-| `Error de red / CORS: Failed to fetch` | Backend caído o CORS no habilitado | `curl` al backend; habilitar `app.enableCors` (CONFIGURACION_BACKEND.md) o usar Docker con proxy `/api` |
-| `404 Not Found Cannot GET /libros` | Ruta distinta o prefijo global | Revisar `@Controller()` y `setGlobalPrefix`; ajustar `path` o URL base |
-| `Timeout (10000 ms)` | Backend lento o BD inaccesible | Revisar logs del backend; subir timeout en ⚙️ |
-| `400 Bad Request …` al guardar | DTO rechaza campos | Leer el mensaje; usar modo JSON y enviar solo los campos del DTO (p. ej. `autorId` en vez de `autor`) |
-| `404` al editar/eliminar | `idField` incorrecto | Poner el nombre real de la PK en `idField` |
-| `405`/`404` al editar | Backend usa PUT y se envía PATCH (o al revés) | Cambiar "Método de actualización" |
-| Formulario vacío al crear | Tabla sin registros → nada que inferir | Activar "Editar como JSON" o declarar `fields` |
-| `500 Internal Server Error` | Error del backend (FK, NOT NULL, conexión BD) | `docker compose logs backend` |
-| Mixed content en GitHub Pages | Backend en HTTP | Publicar backend con HTTPS |
-| Cambios en `config.js` no se ven | Hay configuración guardada en localStorage | ⚙️ → ↺ Restaurar |
-| BD sin tablas en Docker | El script SQL solo corre con volumen vacío / ruta incorrecta | Verificar `BACKEND_SQL_FILE`; `docker compose down -v` |
-| `Access denied for user` | Credenciales del `.env` vs. las del backend | Asegurar que el backend lea `DB_*` de entorno |
+| Vuelve siempre a la pantalla de login | La API no crea la cookie, o usa otro nombre | Revisar `Set-Cookie` del callback (F12 → Network); igualar `AUTH_COOKIE_NAME` |
+| Cookie creada pero la API responde 401 | La cookie no llega a `/api` | Verificar en F12 → Application → Cookies que `Path=/api/` y que el dominio sea el del frontend |
+| `redirect_uri mismatch` en el IdP | La API construye la URL con su propio host | Definir `PUBLIC_URL` en la API; registrar `https://web/api/auth/callback` |
+| Tras el IdP, error de `state` / `nonce` | `form_post` no envía cookies `Lax` | Cookie temporal `SameSite=None; Secure` o `state` firmado (CAMBIOS_EN_API.md) |
+| 403 `CSRF: falta X-Requested-With` | Llamada de escritura que no viene de la SPA, o callback con otra ruta | Usar la SPA; ajustar `AUTH_CALLBACK_PATH` |
+| Después del login aparece la URL de la API (`http://api:3000/...`) | La API redirige con su host absoluto | `proxy_redirect` cubre `API_UPSTREAM`; si usa otro host, devolver Location relativa |
+| Cookie no se guarda en HTTP (no localhost) | Flag `Secure` | Usar HTTPS, o `COOKIE_FLAGS=httponly samesite=lax` solo en pruebas |
+| 502 Bad Gateway | `API_UPSTREAM` inaccesible desde el contenedor | `docker exec <c> wget -qO- $API_UPSTREAM/auth/me`; revisar DNS/red |
+| Logout no cierra la sesión del IdP | La API no devuelve `logoutUrl` | Devolver `{ logoutUrl }` o usar `AUTH_LOGOUT_METHOD=GET` con redirección de la API |
+| 401 continuo tras varios minutos | Sin endpoint de refresh | Implementar `/auth/refresh` o aceptar el re-login (`AUTH_REFRESH_PATH=` vacío) |
 
-## Comandos útiles
+## Diagnóstico rápido
 
 ```bash
-docker compose logs -f backend
-docker compose exec db mysql -u root -p biblioteca_db -e "SHOW TABLES;"
-curl -s http://localhost:8080/api/libros | head
-./scripts/smoke-test.sh http://localhost:8080/api
+./scripts/smoke-test.sh https://biblioteca.midominio.com
+# Copia la cookie desde F12 → Application → Cookies (solo en tu equipo, no la compartas)
+SESSION_COOKIE='access_token=eyJ...' ./scripts/smoke-test.sh https://biblioteca.midominio.com libros
+docker compose logs -f frontend
 ```
-
-En el navegador: **F12 → Network** y la vista **🧾 Bitácora HTTP** muestran método, URL, estado y error de cada llamada.

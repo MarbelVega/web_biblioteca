@@ -1,37 +1,25 @@
 # Seguridad
 
-## Controles implementados en el frontend
+| Control | Dónde | Detalle |
+|---|---|---|
+| Token fuera del alcance de JS | API + proxy | Cookie `HttpOnly`; `document.cookie` no la ve; no hay localStorage con tokens |
+| Cookie endurecida | Proxy | `proxy_cookie_flags`: `httponly secure samesite=lax`; `Path=/api/`; dominio del frontend |
+| Anti-CSRF | Proxy + SPA | `SameSite=Lax` y `X-Requested-With` obligatorio en POST/PUT/PATCH/DELETE (403 si falta), salvo el callback SSO |
+| Anti open redirect | SPA + API | `returnTo` solo admite rutas internas (`/…`, nunca `//…` ni absolutas) |
+| Anti-XSS | SPA | Render con `textContent`; CSP `script-src 'self'`, `connect-src 'self'` |
+| Sin CORS | Arquitectura | Mismo origen; la API puede desactivar CORS |
+| Cabeceras | Proxy | `nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy`, `Permissions-Policy`, `server_tokens off` |
+| Sin caché de datos | Proxy | `Cache-Control: no-store` en `/api` |
+| Bitácora mínima | SPA | Solo método, URL, estado y tiempo; sin cuerpos ni cabeceras |
+| Configuración no sensible | `env.js` | Solo rutas; valores filtrados con lista blanca de caracteres |
 
-| Control | Implementación |
-|---|---|
-| Anti-XSS | Todo dato de la API se inserta con `textContent`/nodos DOM; no hay `innerHTML` con datos |
-| CSP | `script-src 'self'`, `object-src 'none'`, `base-uri 'self'`, `form-action 'self'` (meta en `index.html`) |
-| Sin dependencias | No hay librerías de terceros (sin supply-chain JS) |
-| Timeouts | `AbortController` en cada petición |
-| Cabeceras Nginx | `X-Content-Type-Options`, `X-Frame-Options: DENY`, `Referrer-Policy`, `server_tokens off` |
-| Exposición mínima | Compose publica BD y backend solo en `127.0.0.1` |
-| Secretos | `.env` en `.gitignore`; la bitácora no guarda cuerpos ni cabeceras |
+## Checklist antes de producción
 
-## Riesgos conocidos y recomendaciones
-
-| Riesgo | Recomendación |
-|---|---|
-| Token en `localStorage` (si usas Authorization) | Usar tokens de corta duración; idealmente migrar a cookie `HttpOnly; Secure; SameSite` emitida por el backend |
-| `connect-src *` en la CSP | En producción restringir a la URL real del backend |
-| Backend sin autenticación | Añadir JWT/guards en NestJS antes de exponer a internet |
-| Mass assignment | `ValidationPipe({ whitelist: true, forbidNonWhitelisted: true })` en el backend |
-| SQL injection | Usar ORM/consultas parametrizadas en el backend; nunca concatenar SQL |
-| CORS amplio | Lista explícita de orígenes; nunca `*` con credenciales |
-| Validación solo en cliente | El backend debe validar siempre (DTO + class-validator) |
-
-## Checklist previo a producción
-
-- [ ] HTTPS extremo a extremo
-- [ ] CORS con orígenes explícitos
-- [ ] Autenticación y autorización por rol (bibliotecario / lector)
-- [ ] `ValidationPipe` global con whitelist
-- [ ] Rate limiting (`@nestjs/throttler`)
-- [ ] Usuario de BD con privilegios mínimos (no root)
-- [ ] CSP con `connect-src` restringido
-- [ ] Escaneo SAST/DAST y de dependencias (`npm audit`) del backend
-- [ ] Logs del backend centralizados en el SIEM
+- [ ] HTTPS en el dominio del frontend
+- [ ] API accesible solo desde el proxy
+- [ ] Redirect URI y URL post-logout exactas en el IdP
+- [ ] Access token corto (5–15 min) y refresh con rotación
+- [ ] `returnTo` validado también en la API
+- [ ] Logout invalida el refresh token en el servidor
+- [ ] Logs de la API y del proxy enviados al SIEM (Google SecOps)
+- [ ] Escaneo DAST del dominio completo (web + `/api`)

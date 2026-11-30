@@ -1,177 +1,62 @@
 # Flujo de trabajo
 
-## 1. Flujo general (de cero a operando)
+## 1. Puesta en marcha
 
 ```mermaid
 flowchart TD
-  S([Inicio]) --> A[Clonar api_biblioteca y biblioteca-web<br/>lado a lado]
-  A --> B[Crear BD con el script .sql del backend]
-  B --> C[Configurar conexión del backend<br/>.env / módulo de BD]
-  C --> D[Habilitar CORS en main.ts]
-  D --> E[npm run start:dev]
-  E --> F{¿GET /libros responde 200?}
-  F -- No --> F1[Revisar logs del backend<br/>TROUBLESHOOTING.md] --> E
-  F -- Sí --> G[Levantar frontend :8080]
-  G --> H[⚙️ Configurar URL y recursos]
-  H --> I{Dashboard sin errores?}
-  I -- No --> I1[Ajustar path / idField<br/>ver 🧾 Bitácora] --> H
-  I -- Sí --> J[Operar CRUD]
-  J --> K[⬇️ Exportar config y versionarla en js/config.js]
-  K --> L([Desplegar: Docker / Pages])
+  A[Aplicar cambios en la API<br/>CAMBIOS_EN_API.md] --> B[Registrar redirect URI en el IdP<br/>https://web/api/auth/callback]
+  B --> C[cp .env.example .env<br/>API_UPSTREAM, AUTH_*]
+  C --> D[docker compose up -d --build]
+  D --> E[smoke-test.sh sin sesión]
+  E --> F[Login SSO en el navegador]
+  F --> G{¿Dashboard con conteos?}
+  G -- No --> H[🧾 Bitácora + TROUBLESHOOTING.md] --> C
+  G -- Sí --> I[Ajustar recursos en ⚙️ y versionar en js/config.js]
 ```
 
-## 2. Paso a paso detallado
+## 2. Desarrollo local
 
-### Paso 1 — Preparar carpetas
-
+### Con la API real corriendo en tu máquina
 ```bash
-mkdir biblioteca && cd biblioteca
-git clone https://github.com/MarbelVega/api_biblioteca
-# descomprimir biblioteca-web.zip aquí
+# Terminal 1: tu API (con PUBLIC_URL=http://localhost:8080)
+cd api_biblioteca && npm run start:dev
+# Terminal 2: frontend + proxy
+cd biblioteca-web
+API_UPSTREAM=http://localhost:3000 node dev/dev-server.js
+# http://localhost:8080
 ```
+Registra también `http://localhost:8080/api/auth/callback` como redirect URI de desarrollo en el IdP.
 
-### Paso 2 — Base de datos
-
+### Sin API (mock con SSO simulado)
 ```bash
-# MySQL local (o el contenedor 'db' del compose)
-mysql -u root -p < api_biblioteca/biblioteca_db.sql
-mysql -u root -p -e "SHOW TABLES;" biblioteca_db
+node mock/server.js                                   # :3000
+API_UPSTREAM=http://localhost:3000 node dev/dev-server.js   # :8080
+# TOKEN_TTL=30 node mock/server.js  -> para ver el refresh automático
 ```
 
-Anota los **nombres de tablas y columnas**: te dirán qué recursos y qué `idField` configurar.
+## 3. Uso diario
 
-### Paso 3 — Backend
-
-```bash
-cd api_biblioteca
-npm install
-npm run start:dev
-curl -i http://localhost:3000/libros
-```
-
-Para listar las rutas reales que expone NestJS, revisa los controladores:
-
-```bash
-grep -rn "@Controller\|@Get\|@Post\|@Patch\|@Put\|@Delete" src/
-```
-
-Cada `@Controller('xxx')` es un recurso → `path: "/xxx"`. Si existe `app.setGlobalPrefix('api')` en `main.ts`, la URL base es `http://localhost:3000/api`.
-
-### Paso 4 — Frontend
-
-```bash
-cd ../biblioteca-web
-python3 -m http.server 8080
-```
-
-### Paso 5 — Configurar
-
-En **⚙️ Configuración**:
-
-1. URL base → `http://localhost:3000` (o `/api` si hay prefijo global).
-2. Método de actualización → `PATCH` si ves `@Patch(':id')`, `PUT` si ves `@Put(':id')`.
-3. Recursos → un objeto por controlador; `idField` = nombre de la PK (`id`, `id_libro`, `idLibro`…).
-4. 💾 Guardar → 🔌 Probar conexión.
-
-### Paso 6 — Validar
-
-- Dashboard: cada tarjeta debe mostrar un número.
-- Una tarjeta con `404 Not Found Cannot GET /xxx` = ruta mal escrita.
-- `Error de red / CORS` = backend caído o CORS no habilitado.
-
-### Paso 7 — Operar
-
-| Acción | Cómo | Llamada HTTP |
+| Paso | Acción | Qué pasa por debajo |
 |---|---|---|
-| Listar | Abrir el recurso en el menú | `GET /recurso` |
-| Filtrar | Caja "Filtrar…" (busca en todo el registro) | — (cliente) |
-| Ordenar | Clic en la cabecera de columna | — (cliente) |
-| Crear | ➕ Nuevo → completar → Guardar | `POST /recurso` |
-| Editar | ✏️ → modificar → Guardar | `PATCH|PUT /recurso/:id` |
-| Eliminar | 🗑️ → confirmar | `DELETE /recurso/:id` |
-| Relaciones | Escribir el id foráneo (`autorId`) o usar modo JSON con el objeto | según DTO |
+| 1 | Abrir la web | `GET /api/auth/me` → si es 401, se muestra la pantalla de login |
+| 2 | "Iniciar sesión con SSO" | Redirección a `/api/auth/login?returnTo=<ruta actual>` → IdP → callback |
+| 3 | Volver a la app | Cookie HttpOnly creada; se regresa a la misma pantalla en la que estabas |
+| 4 | Consultar / crear / editar / eliminar | `GET/POST/PATCH/DELETE /api/<recurso>`; el proxy agrega el Bearer |
+| 5 | Sesión vence | Refresh automático y transparente; si no se puede, vuelve el login |
+| 6 | Cerrar sesión | `POST /api/auth/logout` → cookies borradas (y logout en el IdP si la API devuelve `logoutUrl`) |
 
-### Paso 8 — Versionar configuración
+## 4. Agregar un recurso
 
-⬇️ Exportar → copiar `resources` y demás valores a `js/config.js` → commit. Así todos los usuarios y despliegues parten de la misma configuración.
-
-## 3. Secuencias por operación
-
-### Carga de un recurso
-
-```mermaid
-sequenceDiagram
-  actor U as Usuario
-  participant UI as app.js
-  participant API as api.js
-  participant BE as api_biblioteca
-  participant DB as MySQL
-  U->>UI: Clic en "Libros" (#/r/libros)
-  UI->>API: Api.list(cfg, libros)
-  API->>BE: GET /libros (timeout 10s)
-  BE->>DB: SELECT ... FROM libros
-  DB-->>BE: filas
-  BE-->>API: 200 [ {...}, ... ]
-  API->>API: normalizeList + bitácora
-  API-->>UI: array
-  UI->>UI: inferir campos → render tabla (textContent)
-```
-
-### Crear un préstamo (ejemplo de flujo de negocio)
-
-```mermaid
-sequenceDiagram
-  actor B as Bibliotecario
-  participant UI as Frontend
-  participant BE as Backend
-  B->>UI: Usuarios → ubicar id del lector
-  B->>UI: Libros → ubicar id del libro y stock
-  B->>UI: Préstamos → ➕ Nuevo
-  UI->>BE: POST /prestamos {libroId, usuarioId, fechaPrestamo, fechaDevolucion}
-  alt DTO válido y regla OK
-    BE-->>UI: 201 {id,...}
-    UI-->>B: "Registro creado" + tabla refrescada
-  else Validación falla
-    BE-->>UI: 400 message[]
-    UI-->>B: Mensaje en el formulario (no se cierra)
-  end
-```
-
-### Manejo de errores
-
-```mermaid
-flowchart LR
-  R[Respuesta] --> A{¿res.ok?}
-  A -- Sí --> OK[Parsear JSON → UI]
-  A -- No --> E["Leer statusCode, error, message"] --> T[Toast / texto en formulario] --> L[Bitácora]
-  X[Excepción fetch] --> Y{¿AbortError?}
-  Y -- Sí --> TO[Timeout] --> L
-  Y -- No --> NW[Error de red / CORS] --> L
-```
-
-## 4. Flujo de desarrollo (Git)
-
-```mermaid
-gitGraph
-  commit id: "init"
-  branch feature/recurso-reservas
-  commit id: "config: recurso reservas"
-  commit id: "fields explícitos"
-  checkout main
-  merge feature/recurso-reservas
-  commit id: "CI verde → Pages"
-```
-
-1. Rama `feature/*` por cambio.
-2. `node --check js/*.js` y smoke test local contra el mock.
-3. Pull Request → `ci.yml` (sintaxis, smoke test, build Docker).
-4. Merge a `main` → `pages.yml` publica en GitHub Pages.
-
-## 5. Agregar un recurso nuevo (ej. `reservas`)
-
-1. Backend: `nest g resource reservas` (o crear controlador/servicio/entidad).
-2. Frontend: añadir en ⚙️ o `config.js`:
+1. Crear el controlador en la API (protegido con el guard JWT).
+2. Agregarlo en `js/config.js` (o en ⚙️ para probar):
    ```json
    { "key": "reservas", "label": "Reservas", "icon": "📅", "path": "/reservas", "idField": "id", "fields": [] }
    ```
-3. Validar en Dashboard. No hay que tocar `app.js`.
+3. No hay que tocar nada de autenticación.
+
+## 5. Ciclo Git / CI
+
+1. Rama `feature/*`.
+2. Prueba local con `dev-server` + `mock` y `MOCK_LOGIN=1 ./scripts/smoke-test.sh`.
+3. PR → `ci.yml`: sintaxis, smoke test con dev-server y smoke test con la **imagen Nginx real**.
+4. Merge → build y despliegue de la imagen (ver DESPLIEGUE.md).

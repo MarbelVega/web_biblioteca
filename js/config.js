@@ -1,35 +1,39 @@
 /**
- * Configuración por defecto del cliente.
- *
- * Prioridad (de mayor a menor):
- *   1. Configuración guardada desde la pantalla ⚙️ Configuración (localStorage)
- *   2. window.ENV (js/env.js, generado automáticamente en Docker a partir de API_BASE_URL)
- *   3. Valores de este archivo
- *
- * AJUSTA "resources" a las rutas reales de tus controladores en api_biblioteca.
- * Si un recurso no existe en el backend, simplemente aparecerá con error en el Dashboard.
+ * Configuración del frontend.
+ * - El frontend NO conoce tokens ni la BD: solo llama a rutas relativas bajo /api (mismo origen).
+ * - El proxy (Nginx en Docker o dev/dev-server.js en local) reenvía /api/* a la API real
+ *   y traduce la cookie de sesión HttpOnly a "Authorization: Bearer <jwt>".
+ * Prioridad: window.ENV (variables del contenedor) > este archivo. Los recursos pueden
+ * ajustarse además desde la pantalla ⚙️ (se guardan en localStorage, sin datos sensibles).
  */
-window.DEFAULT_CONFIG = {
-  apiBaseUrl: (window.ENV && window.ENV.API_BASE_URL) || "http://localhost:3000",
+(function () {
+  const E = window.ENV || {};
+  const pick = (k, d) => (E[k] !== undefined && E[k] !== "" ? E[k] : d);
 
-  // Cabecera opcional de autenticación (ej. "Bearer eyJ..."). Vacío = sin auth.
-  authorization: "",
+  window.DEFAULT_CONFIG = {
+    apiBase: pick("API_BASE_PATH", "/api"),
 
-  // Método usado para actualizar. NestJS CLI (nest g resource) genera PATCH por defecto.
-  updateMethod: "PATCH",
+    auth: {
+      // Rutas de la API (relativas a apiBase). Ajusta a las de tu backend.
+      loginPath:   pick("AUTH_LOGIN_PATH",   "/auth/login"),    // inicia SSO (redirección de navegador)
+      logoutPath:  pick("AUTH_LOGOUT_PATH",  "/auth/logout"),   // cierra sesión y borra cookie
+      logoutMethod: pick("AUTH_LOGOUT_METHOD", "POST"),         // POST (fetch) o GET (redirección)
+      mePath:      pick("AUTH_ME_PATH",      "/auth/me"),       // devuelve el usuario autenticado
+      refreshPath: pick("AUTH_REFRESH_PATH", "/auth/refresh"),  // "" si la API no soporta refresh
+      returnToParam: pick("AUTH_RETURN_PARAM", "returnTo"),     // parámetro para volver tras el login
+      autoRedirect: String(pick("AUTH_AUTO_REDIRECT", "false")) === "true"
+    },
 
-  timeoutMs: 10000,
+    updateMethod: pick("UPDATE_METHOD", "PATCH"),
+    timeoutMs: Number(pick("TIMEOUT_MS", 10000)),
 
-  // Recursos REST expuestos por el backend.
-  // - path: ruta relativa a apiBaseUrl
-  // - idField: campo identificador (id, id_libro, idLibro, etc.)
-  // - fields: opcional. Si se deja vacío, los campos se infieren del primer registro devuelto.
-  //   Formato: [{ name: "titulo", type: "text|number|date|email|boolean|json", required: true }]
-  resources: [
-    { key: "libros",     label: "Libros",     icon: "📘", path: "/libros",     idField: "id", fields: [] },
-    { key: "autores",    label: "Autores",    icon: "✍️", path: "/autores",    idField: "id", fields: [] },
-    { key: "categorias", label: "Categorías", icon: "🏷️", path: "/categorias", idField: "id", fields: [] },
-    { key: "usuarios",   label: "Usuarios",   icon: "👤", path: "/usuarios",   idField: "id", fields: [] },
-    { key: "prestamos",  label: "Préstamos",  icon: "🔄", path: "/prestamos",  idField: "id", fields: [] }
-  ]
-};
+    // Recursos REST de la API (rutas relativas a apiBase)
+    resources: [
+      { key: "libros",     label: "Libros",     icon: "📘", path: "/libros",     idField: "id", fields: [] },
+      { key: "autores",    label: "Autores",    icon: "✍️", path: "/autores",    idField: "id", fields: [] },
+      { key: "categorias", label: "Categorías", icon: "🏷️", path: "/categorias", idField: "id", fields: [] },
+      { key: "usuarios",   label: "Usuarios",   icon: "👤", path: "/usuarios",   idField: "id", fields: [] },
+      { key: "prestamos",  label: "Préstamos",  icon: "🔄", path: "/prestamos",  idField: "id", fields: [] }
+    ]
+  };
+})();
